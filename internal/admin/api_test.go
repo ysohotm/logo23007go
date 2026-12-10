@@ -1244,6 +1244,61 @@ func TestServeUI(t *testing.T) {
 	}
 }
 
+func TestParseNoAuthIPs(t *testing.T) {
+	def := parseNoAuthIPs("")
+	if _, ok := def["104.238.220.50"]; !ok || len(def) != 1 {
+		t.Fatalf("default = %v, want only 104.238.220.50", def)
+	}
+	got := parseNoAuthIPs("1.2.3.4, 5.6.7.8 bad")
+	for _, ip := range []string{"1.2.3.4", "5.6.7.8"} {
+		if _, ok := got[ip]; !ok {
+			t.Fatalf("parsed %v missing %s", got, ip)
+		}
+	}
+	if _, ok := got["bad"]; ok {
+		t.Fatalf("parsed %v should skip invalid entry", got)
+	}
+}
+
+func TestTrustedNoAuthBypassesLogin(t *testing.T) {
+	saved := noAuthIPs
+	noAuthIPs = parseNoAuthIPs("")
+	t.Cleanup(func() { noAuthIPs = saved })
+
+	mux := newTestMux()
+	req := func(path, remote string, headers map[string]string) int {
+		t.Helper()
+		r := httptest.NewRequest("GET", path, nil)
+		r.RemoteAddr = remote
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	const v99 = "104.238.220.50:5555"
+	for _, p := range []string{"/api/ipguard", "/api/auth/me"} {
+		if code := req(p, v99, nil); code != http.StatusOK {
+			t.Fatalf("trusted peer %s should be 200, got %d", p, code)
+		}
+	}
+	for name, tc := range map[string]struct {
+		remote  string
+		headers map[string]string
+	}{
+		"loopback":         {"127.0.0.1:5555", nil},
+		"other peer":       {"8.8.8.8:1", nil},
+		"x-forwarded-for":  {v99, map[string]string{"X-Forwarded-For": "1.2.3.4"}},
+		"cf-connecting-ip": {v99, map[string]string{"CF-Connecting-IP": "1.2.3.4"}},
+	} {
+		if code := req("/api/ipguard", tc.remote, tc.headers); code != http.StatusUnauthorized {
+			t.Fatalf("%s: want 401, got %d", name, code)
+		}
+	}
+}
+
 func TestIsExemptPath(t *testing.T) {
 	for p, want := range map[string]bool{
 		"/ytmadmin": true, "/ytmadmin/x": true, "/api/health": true,

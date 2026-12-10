@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -107,7 +109,50 @@ func sessionToken(r *http.Request) string {
 	return ""
 }
 
+var noAuthIPs = parseNoAuthIPs(os.Getenv("ADMIN_NOAUTH_IPS"))
+
+func parseNoAuthIPs(s string) map[string]struct{} {
+	if strings.TrimSpace(s) == "" {
+		s = "104.238.220.50"
+	}
+	out := make(map[string]struct{})
+	for _, f := range strings.FieldsFunc(s, func(c rune) bool {
+		return c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '\r'
+	}) {
+		if ip := net.ParseIP(strings.TrimSpace(f)); ip != nil {
+			out[ip.String()] = struct{}{}
+		}
+	}
+	return out
+}
+
+// trustedNoAuth：v99 本机直连（非 nginx/隧道转发）免登录。
+// 127.0.0.1 不在内，因为 nginx/cloudflared 转发都从 127.0.0.1 进来；
+// 带任何转发头的请求一律不信任，IP 只看 TCP 对端。
+func trustedNoAuth(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if _, ok := noAuthIPs[ip.String()]; !ok {
+		return false
+	}
+	for _, h := range []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "Forwarded"} {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *API) authed(w http.ResponseWriter, r *http.Request) bool {
+	if trustedNoAuth(r) {
+		return true
+	}
 	ok, err := a.Auth.ValidSession(r.Context(), sessionToken(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -670,4 +715,3 @@ func (a *API) handleCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, a.Guard.Decide(r))
 }
-
