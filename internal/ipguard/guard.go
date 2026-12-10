@@ -49,12 +49,15 @@ type Guard struct {
 
 	cur     atomic.Pointer[compiled]
 	limiter *Limiter
+	// 网段限速单独一个 Limiter：sweep 按调用方窗口清理，混用窗口会提前丢条目。
+	subnetLimiter *Limiter
 }
 
 func New(store Store, logger *slog.Logger) *Guard {
 	g := &Guard{
 		Logger: logger, Store: store, Stats: NewStats(500),
 		Traffic: NewTraffic(DefaultRecentCapacity), limiter: NewLimiter(),
+		subnetLimiter: NewLimiter(),
 	}
 	g.cur.Store(compile(DefaultConfig()))
 	return g
@@ -202,16 +205,25 @@ func (g *Guard) Middleware(next http.Handler, exempt func(path string) bool) htt
 			return
 		}
 		if !g.rateAllow(cp, d, now) {
-			g.Traffic.Record(now, d.IP, d.Country, d.UA, ReasonRateLimit)
-			g.Stats.RecordRateLimited(d, r)
-			w.Header().Set("Retry-After", strconv.Itoa(cp.rateWindowSec))
-			w.Header().Set("Cache-Control", "no-store")
-			http.Error(w, "503 Service Unavailable", http.StatusServiceUnavailable)
+			g.rateLimited(w, r, d, now, cp.rateWindowSec)
+			return
+		}
+		if !g.subnetAllow(cp, d, now) {
+			g.rateLimited(w, r, d, now, cp.subnetWindowSec)
 			return
 		}
 		g.Traffic.Record(now, d.IP, d.Country, d.UA, OutcomeAllowed)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// rateLimited 记录限速并返回 503，Retry-After 为对应窗口秒数。
+func (g *Guard) rateLimited(w http.ResponseWriter, r *http.Request, d Decision, now time.Time, retrySec int) {
+	g.Traffic.Record(now, d.IP, d.Country, d.UA, ReasonRateLimit)
+	g.Stats.RecordRateLimited(d, r)
+	w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "503 Service Unavailable", http.StatusServiceUnavailable)
 }
 
 // rateAllow 在 ipguard 关闭（Reason=disabled）时同样生效。
@@ -225,4 +237,34 @@ func (g *Guard) rateAllow(cp *compiled, d Decision, now time.Time) bool {
 		key = "*"
 	}
 	return g.limiter.Allow(key, now, time.Duration(cp.rateWindowSec)*time.Second, cp.rateMax)
+}
+
+// subnetKey 返回 IP 所属网段（IPv4 /24、IPv6 /48）；无效 IP 返回 false。
+func subnetKey(ip string) (string, bool) {
+	a, ok := parseIPAddr(ip)
+	if !ok {
+		return "", false
+	}
+	a = a.Unmap()
+	bits := 48
+	if a.Is4() {
+		bits = 24
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return "", false
+	}
+	return p.String(), true
+}
+
+// subnetAllow 按网段滚动窗口限速，独立于 rateAllow；ipguard 关闭时同样生效。
+func (g *Guard) subnetAllow(cp *compiled, d Decision, now time.Time) bool {
+	if !cp.subnetOn || (cp.cfg.RateLimit.ExemptIPWhitelist && d.Reason == ReasonIP) {
+		return true
+	}
+	key, ok := subnetKey(d.IP)
+	if !ok {
+		return true
+	}
+	return g.subnetLimiter.Allow(key, now, time.Duration(cp.subnetWindowSec)*time.Second, cp.subnetMax)
 }

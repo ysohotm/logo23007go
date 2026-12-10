@@ -85,6 +85,17 @@
           </select>
         </div>
       </div>
+      <label class="switch"><input id="rlSubnetEnabled" type="checkbox" /><span class="track"></span><span class="label">启用网段限速（IPv4 /24、IPv6 /48 合计）</span></label>
+      <div class="rl-grid">
+        <div>
+          <label for="rlSubnetWindow">网段窗口与上限</label>
+          <div class="rl-inline">
+            每 <input id="rlSubnetWindow" type="number" min="1" max="3600" step="1" inputmode="numeric" /> 秒同一网段最多
+            <input id="rlSubnetMax" type="number" min="1" max="1000000" step="1" inputmode="numeric" /> 条
+          </div>
+        </div>
+      </div>
+      <p class="muted" style="margin:0 0 12px">用于挡同网段大量 IP 轮换的分布式抓取；与按 IP 限速同时生效。IP 白名单不限速 开关也适用于此。</p>
       <label class="switch" style="margin:0"><input id="rlExempt" type="checkbox" /><span class="track"></span><span class="label">IP 白名单不限速</span></label>
     </div>
 
@@ -120,7 +131,7 @@
       no_country: '无国家头放行', blacklist: 'IP 黑名单', denied: '拒绝'
     };
 
-    const RL_FALLBACK = { enabled: false, scope: 'ip', window_sec: 10, max: 100, exempt_ip_whitelist: true };
+    const RL_FALLBACK = { enabled: false, scope: 'ip', window_sec: 10, max: 100, exempt_ip_whitelist: true, subnet_enabled: false, subnet_window_sec: 60, subnet_max: 300 };
 
     function parseIntIn(v, min, max) {
       const s = String(v).trim();
@@ -152,6 +163,9 @@
       $('rlMax').value = rl.max;
       $('rlScope').value = rl.scope === 'global' ? 'global' : 'ip';
       $('rlExempt').checked = !!rl.exempt_ip_whitelist;
+      $('rlSubnetEnabled').checked = !!rl.subnet_enabled;
+      $('rlSubnetWindow').value = rl.subnet_window_sec;
+      $('rlSubnetMax').value = rl.subnet_max;
       $('updatedAt').textContent = c.updated_at && !c.updated_at.startsWith('0001')
         ? '上次保存：' + fmtTime(c.updated_at) : '使用默认规则（尚未保存）';
     }
@@ -168,6 +182,10 @@
       const max = parseIntIn($('rlMax').value, 1, 1000000);
       if (windowSec === null) { toast('限速窗口秒数需为 1–3600 的整数', false); return; }
       if (max === null) { toast('限速最多请求数需为 1–1000000 的整数', false); return; }
+      const subnetWindowSec = parseIntIn($('rlSubnetWindow').value, 1, 3600);
+      const subnetMax = parseIntIn($('rlSubnetMax').value, 1, 1000000);
+      if (subnetWindowSec === null) { toast('网段限速窗口秒数需为 1–3600 的整数', false); return; }
+      if (subnetMax === null) { toast('网段限速最多请求数需为 1–1000000 的整数', false); return; }
       const body = {
         enabled: $('enabled').checked,
         allow_no_country: $('allowNoCountry').checked,
@@ -180,7 +198,10 @@
           scope: $('rlScope').value === 'global' ? 'global' : 'ip',
           window_sec: windowSec,
           max: max,
-          exempt_ip_whitelist: $('rlExempt').checked
+          exempt_ip_whitelist: $('rlExempt').checked,
+          subnet_enabled: $('rlSubnetEnabled').checked,
+          subnet_window_sec: subnetWindowSec,
+          subnet_max: subnetMax
         }
       };
       const tooWide = body.block_ips.find(x => /\/0$/.test(x));

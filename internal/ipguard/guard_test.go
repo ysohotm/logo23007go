@@ -275,7 +275,7 @@ func TestNormalizeRateLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (RateLimitConfig{Scope: ScopeIP, WindowSec: 10, Max: 100}); c.RateLimit != want {
+	if want := (RateLimitConfig{Scope: ScopeIP, WindowSec: 10, Max: 100, SubnetWindowSec: 60, SubnetMax: 300}); c.RateLimit != want {
 		t.Fatalf("defaults got %+v", c.RateLimit)
 	}
 	c, err = Config{RateLimit: RateLimitConfig{Scope: " GLOBAL ", WindowSec: 3600, Max: 1000000}}.Normalize()
@@ -296,6 +296,102 @@ func TestNormalizeRateLimit(t *testing.T) {
 	}
 	if _, err := (Config{RateLimit: RateLimitConfig{Max: 1000001}}).Normalize(); err == nil {
 		t.Fatal("expected max upper bound error")
+	}
+}
+
+func TestNormalizeSubnetLimit(t *testing.T) {
+	c, err := Config{}.Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimit.SubnetEnabled || c.RateLimit.SubnetWindowSec != 60 || c.RateLimit.SubnetMax != 300 {
+		t.Fatalf("subnet defaults got %+v", c.RateLimit)
+	}
+	if d := DefaultConfig().RateLimit; d.SubnetEnabled || d.SubnetWindowSec != 60 || d.SubnetMax != 300 {
+		t.Fatalf("unexpected default %+v", d)
+	}
+	c, err = Config{RateLimit: RateLimitConfig{SubnetEnabled: true, SubnetWindowSec: 3600, SubnetMax: 1000000}}.Normalize()
+	if err != nil || !c.RateLimit.SubnetEnabled || c.RateLimit.SubnetWindowSec != 3600 || c.RateLimit.SubnetMax != 1000000 {
+		t.Fatalf("got %+v err=%v", c.RateLimit, err)
+	}
+	for _, rl := range []RateLimitConfig{
+		{SubnetMax: -1},
+		{SubnetWindowSec: 4000},
+		{SubnetMax: 1000001},
+	} {
+		if _, err := (Config{RateLimit: rl}).Normalize(); err == nil {
+			t.Fatalf("expected validation error for %+v", rl)
+		}
+	}
+}
+
+func TestSubnetKey(t *testing.T) {
+	cases := []struct {
+		ip   string
+		want string
+		ok   bool
+	}{
+		{"1.2.3.4", "1.2.3.0/24", true},
+		{"::ffff:1.2.3.4", "1.2.3.0/24", true},
+		{"2001:db8:1:2::1", "2001:db8:1::/48", true},
+		{"not-an-ip", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, ok := subnetKey(c.ip)
+		if ok != c.ok || (c.ok && got != c.want) {
+			t.Errorf("subnetKey(%q) = %q,%v, want %q,%v", c.ip, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestMiddlewareSubnetLimit(t *testing.T) {
+	g, h := rateGuard(RateLimitConfig{Enabled: false, SubnetEnabled: true, SubnetWindowSec: 10, SubnetMax: 3})
+	for _, ip := range []string{"1.2.3.1", "1.2.3.2", "1.2.3.3"} {
+		if w := serve(h, cfReq(ip, "CN")); w.Code != 200 {
+			t.Fatalf("%s want 200, got %d", ip, w.Code)
+		}
+	}
+	w := serve(h, cfReq("1.2.3.4", "CN"))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("subnet over limit want 503, got %d", w.Code)
+	}
+	if w.Header().Get("Retry-After") != "10" {
+		t.Fatalf("unexpected headers %v", w.Header())
+	}
+	if w := serve(h, cfReq("1.2.4.1", "CN")); w.Code != 200 {
+		t.Fatalf("other /24 want 200, got %d", w.Code)
+	}
+	if snap := g.Stats.Snapshot(); snap.RateLimited != 1 {
+		t.Fatalf("unexpected stats %+v", snap)
+	}
+}
+
+func TestMiddlewareSubnetLimitExemptWhitelist(t *testing.T) {
+	newH := func(exempt bool) http.Handler {
+		g := New(nil, nil)
+		c := DefaultConfig()
+		c.IPs = append(c.IPs, "5.6.7.0/24")
+		c.RateLimit = RateLimitConfig{SubnetEnabled: true, SubnetWindowSec: 3600, SubnetMax: 1, ExemptIPWhitelist: exempt}
+		g.Apply(c)
+		return g.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }), nil)
+	}
+
+	h := newH(true)
+	for i := range 5 {
+		if w := serve(h, cfReq("5.6.7.8", "US")); w.Code != 200 {
+			t.Fatalf("whitelisted req %d want 200, got %d", i, w.Code)
+		}
+	}
+	serve(h, cfReq("1.2.3.4", "CN"))
+	if w := serve(h, cfReq("1.2.3.5", "CN")); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("non-whitelisted want 503, got %d", w.Code)
+	}
+
+	h = newH(false)
+	serve(h, cfReq("5.6.7.8", "US"))
+	if w := serve(h, cfReq("5.6.7.9", "US")); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("without exemption want 503, got %d", w.Code)
 	}
 }
 

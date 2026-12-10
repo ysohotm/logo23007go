@@ -35,6 +35,9 @@ const (
 	defaultRateMax       = 100
 	maxRateWindowSec     = 3600
 	maxRateMax           = 1000000
+
+	defaultSubnetWindowSec = 60
+	defaultSubnetMax       = 300
 )
 
 // RateLimitConfig 是滑动窗口限速规则，超限返回 503。
@@ -44,6 +47,10 @@ type RateLimitConfig struct {
 	Scope     string `json:"scope" bson:"scope"`
 	WindowSec int    `json:"window_sec" bson:"window_sec"`
 	Max       int    `json:"max" bson:"max"`
+	// SubnetEnabled 开启按网段（IPv4 /24、IPv6 /48）合计的滚动窗口限速，与上面的按 IP/全站限速独立、同时生效；不受 Enabled 开关影响。
+	SubnetEnabled   bool `json:"subnet_enabled" bson:"subnet_enabled"`
+	SubnetWindowSec int  `json:"subnet_window_sec" bson:"subnet_window_sec"`
+	SubnetMax       int  `json:"subnet_max" bson:"subnet_max"`
 	// ExemptIPWhitelist 为 true 时，因 IP 白名单放行（Reason=ip）的请求不限速。
 	ExemptIPWhitelist bool `json:"exempt_ip_whitelist" bson:"exempt_ip_whitelist"`
 }
@@ -54,6 +61,9 @@ func DefaultRateLimit() RateLimitConfig {
 		Scope:             ScopeIP,
 		WindowSec:         defaultRateWindowSec,
 		Max:               defaultRateMax,
+		SubnetEnabled:     false,
+		SubnetWindowSec:   defaultSubnetWindowSec,
+		SubnetMax:         defaultSubnetMax,
 		ExemptIPWhitelist: true,
 	}
 }
@@ -69,6 +79,12 @@ func (rl RateLimitConfig) withDefaults() RateLimitConfig {
 	}
 	if rl.Max == 0 {
 		rl.Max = defaultRateMax
+	}
+	if rl.SubnetWindowSec == 0 {
+		rl.SubnetWindowSec = defaultSubnetWindowSec
+	}
+	if rl.SubnetMax == 0 {
+		rl.SubnetMax = defaultSubnetMax
 	}
 	return rl
 }
@@ -125,6 +141,12 @@ func (c Config) Normalize() (Config, error) {
 	if rl.Max < 1 || rl.Max > maxRateMax {
 		bad = append(bad, fmt.Sprintf("限速条数:%d", rl.Max))
 	}
+	if rl.SubnetWindowSec < 1 || rl.SubnetWindowSec > maxRateWindowSec {
+		bad = append(bad, fmt.Sprintf("网段限速窗口:%d", rl.SubnetWindowSec))
+	}
+	if rl.SubnetMax < 1 || rl.SubnetMax > maxRateMax {
+		bad = append(bad, fmt.Sprintf("网段限速条数:%d", rl.SubnetMax))
+	}
 	out.RateLimit = rl
 	if len(bad) > 0 {
 		return c, fmt.Errorf("无效条目: %s", strings.Join(bad, ", "))
@@ -165,6 +187,10 @@ type compiled struct {
 	rateWindowSec int
 	rateMax       int
 	rateGlobal    bool
+
+	subnetOn        bool
+	subnetWindowSec int
+	subnetMax       int
 }
 
 func compile(c Config) *compiled {
@@ -180,6 +206,15 @@ func compile(c Config) *compiled {
 		cp.rateMax = defaultRateMax
 	}
 	cp.rateGlobal = rl.Scope == ScopeGlobal
+	cp.subnetOn = rl.SubnetEnabled
+	cp.subnetWindowSec = min(rl.SubnetWindowSec, maxRateWindowSec)
+	if cp.subnetWindowSec < 1 {
+		cp.subnetWindowSec = defaultSubnetWindowSec
+	}
+	cp.subnetMax = rl.SubnetMax
+	if cp.subnetMax < 1 {
+		cp.subnetMax = defaultSubnetMax
+	}
 	for _, s := range c.Countries {
 		cp.countries[strings.ToUpper(strings.TrimSpace(s))] = struct{}{}
 	}
