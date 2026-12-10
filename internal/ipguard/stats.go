@@ -162,6 +162,26 @@ func (s *Stats) LimitedIPs(limit int) []LimitedIP {
 	return out
 }
 
+// LimitedLookup 返回给定 IP 中有限速记录的汇总（拷贝），用于前端按 IP 显示累计限速。
+func (s *Stats) LimitedLookup(ips []string) map[string]LimitedIP {
+	out := make(map[string]LimitedIP)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ip := range ips {
+		e, ok := s.limited[ip]
+		if !ok {
+			continue
+		}
+		v := *e
+		v.Requests = s.ipReq[ip]
+		if v.Requests < v.Limited {
+			v.Requests = v.Limited
+		}
+		out[ip] = v
+	}
+	return out
+}
+
 // push 需持有 s.mu。
 func (s *Stats) push(d Decision, r *http.Request, reason string) {
 	ua := d.UA

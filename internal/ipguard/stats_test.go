@@ -57,6 +57,42 @@ func TestStatsLimitedIPs(t *testing.T) {
 	}
 }
 
+func TestStatsLimitedLookup(t *testing.T) {
+	s := NewStats(16)
+	r := httptest.NewRequest("GET", "/", nil)
+
+	a := Decision{Allow: true, Reason: ReasonCountry, IP: "1.2.3.4", Country: "HK"}
+	for i := 0; i < 4; i++ {
+		s.Record(a, r)
+		if i < 2 {
+			s.RecordRateLimited(a, r)
+		}
+	}
+	plain := Decision{Allow: true, Reason: ReasonCountry, IP: "5.6.7.8", Country: "US"}
+	s.Record(plain, r)
+
+	got := s.LimitedLookup([]string{"1.2.3.4", "5.6.7.8", "9.9.9.9"})
+	if len(got) != 1 {
+		t.Fatalf("LimitedLookup len = %d, want 1: %+v", len(got), got)
+	}
+	e, ok := got["1.2.3.4"]
+	if !ok {
+		t.Fatalf("1.2.3.4 missing: %+v", got)
+	}
+	if e.Limited != 2 || e.Requests != 4 || e.Last.IsZero() || e.Last.Before(e.First) {
+		t.Fatalf("1.2.3.4 = %+v", e)
+	}
+	if _, ok := got["5.6.7.8"]; ok {
+		t.Fatalf("non-limited IP present: %+v", got)
+	}
+	if _, ok := got["9.9.9.9"]; ok {
+		t.Fatalf("unknown IP present: %+v", got)
+	}
+	if got := s.LimitedLookup(nil); len(got) != 0 {
+		t.Fatalf("LimitedLookup(nil) = %+v", got)
+	}
+}
+
 func TestStatsRecentExcludesRateLimited(t *testing.T) {
 	s := NewStats(16)
 	r := httptest.NewRequest("GET", "/", nil)

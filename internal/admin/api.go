@@ -663,6 +663,7 @@ func (a *API) handleStats(w http.ResponseWriter, r *http.Request) {
 		"stats":       a.Guard.Stats.Snapshot(),
 		"recent":      a.Guard.Stats.Recent(limit),
 		"limited_ips": a.Guard.Stats.LimitedIPs(ipLimit),
+		"ip_freq":     a.Guard.IPFreqView(time.Now(), 100),
 	})
 }
 
@@ -672,6 +673,7 @@ func (a *API) handleStatsReset(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Guard.Stats.Reset()
 	a.Guard.Traffic.Reset()
+	a.Guard.Freq.Reset()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

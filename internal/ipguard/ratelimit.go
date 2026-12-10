@@ -2,6 +2,7 @@ package ipguard
 
 import (
 	"hash/fnv"
+	"math"
 	"sync"
 	"time"
 )
@@ -91,6 +92,37 @@ func (l *Limiter) Allow(key string, now time.Time, window time.Duration, max int
 	}
 	e.cur++
 	return true
+}
+
+// Peek 返回 key 在 now 时滑动窗口内的估算计数（四舍五入），不计数、不新建条目。
+func (l *Limiter) Peek(key string, now time.Time, window time.Duration) int {
+	if window <= 0 {
+		window = defaultRLWindow
+	}
+	w := int64(window)
+	ts := now.UnixNano()
+	curWS := ts - mod(ts, w)
+	elapsed := ts - curWS
+
+	sh := l.shard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+
+	e := sh.m[key]
+	if e == nil {
+		return 0
+	}
+	var prev, cur int
+	switch e.winStart {
+	case curWS:
+		prev, cur = e.prev, e.cur
+	case curWS - w:
+		prev, cur = e.cur, 0
+	default:
+		return 0
+	}
+	est := float64(prev)*float64(w-elapsed)/float64(w) + float64(cur)
+	return int(math.Round(est))
 }
 
 // Len 返回当前跟踪的 key 数。

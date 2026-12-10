@@ -107,3 +107,56 @@ func TestLimiterNonPositiveArgs(t *testing.T) {
 		t.Fatal("max<=0 means unlimited")
 	}
 }
+
+func TestPeekCountsAllowed(t *testing.T) {
+	l := NewLimiter()
+	if got := allowN(l, "a", t0, 37, 100); got != 37 {
+		t.Fatalf("want 37 allowed, got %d", got)
+	}
+	if got := l.Peek("a", t0.Add(time.Second), win); got != 37 {
+		t.Fatalf("Peek want 37, got %d", got)
+	}
+}
+
+func TestPeekDoesNotCount(t *testing.T) {
+	l := NewLimiter()
+	allowN(l, "a", t0, 9, 10)
+	for range 50 {
+		l.Peek("a", t0, win)
+	}
+	if !l.Allow("a", t0, win, 10) {
+		t.Fatal("10th should still be allowed after Peek calls")
+	}
+	if l.Allow("a", t0, win, 10) {
+		t.Fatal("11th should be rejected")
+	}
+	if got := l.Peek("a", t0, win); got != 10 {
+		t.Fatalf("Peek want 10, got %d", got)
+	}
+}
+
+func TestPeekNextWindowWeighted(t *testing.T) {
+	l := NewLimiter()
+	allowN(l, "a", t0, 10, 100)
+	// 下一窗口第 3 秒：上一窗口权重 0.7。
+	if got := l.Peek("a", t0.Add(win+3*time.Second), win); got != 7 {
+		t.Fatalf("Peek want 7, got %d", got)
+	}
+}
+
+func TestPeekMissingAndFarFuture(t *testing.T) {
+	l := NewLimiter()
+	if got := l.Peek("nope", t0, win); got != 0 {
+		t.Fatalf("missing key want 0, got %d", got)
+	}
+	if l.Len() != 0 {
+		t.Fatal("Peek must not create entries")
+	}
+	allowN(l, "a", t0, 5, 100)
+	if got := l.Peek("a", t0.Add(5*win), win); got != 0 {
+		t.Fatalf("far future want 0, got %d", got)
+	}
+	if got := l.Peek("a", t0, 0); got != 5 {
+		t.Fatalf("zero window falls back to default, want 5, got %d", got)
+	}
+}

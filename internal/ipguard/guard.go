@@ -46,6 +46,7 @@ type Guard struct {
 	Store   Store
 	Stats   *Stats
 	Traffic *Traffic
+	Freq    *FreqTracker
 
 	cur     atomic.Pointer[compiled]
 	limiter *Limiter
@@ -57,7 +58,7 @@ func New(store Store, logger *slog.Logger) *Guard {
 	g := &Guard{
 		Logger: logger, Store: store, Stats: NewStats(500),
 		Traffic: NewTraffic(DefaultRecentCapacity), limiter: NewLimiter(),
-		subnetLimiter: NewLimiter(),
+		subnetLimiter: NewLimiter(), Freq: NewFreqTracker(),
 	}
 	g.cur.Store(compile(DefaultConfig()))
 	return g
@@ -112,6 +113,45 @@ func (g *Guard) RecentSubnets(limit int) RecentAccess {
 		ra.Groups[i].Blacklisted = cp.ipBlocked(p.Addr().String())
 	}
 	return ra
+}
+
+// IPFreqView 汇总近 5 分钟访问量最高的 limit 个 IP，附当前限速窗口与累计限速。
+func (g *Guard) IPFreqView(now time.Time, limit int) IPFreqView {
+	cp := g.cur.Load()
+	rows, total := g.Freq.Top(now, limit)
+	if rows == nil {
+		rows = []IPFreq{}
+	}
+	v := IPFreqView{Now: now, IPN: total, IPs: rows}
+	if cp.cfg.RateLimit.Enabled && !cp.rateGlobal {
+		v.WindowSec, v.Max = cp.rateWindowSec, cp.rateMax
+		win := time.Duration(cp.rateWindowSec) * time.Second
+		for i := range rows {
+			rows[i].Window = g.limiter.Peek(rows[i].IP, now, win)
+		}
+	}
+	if cp.subnetOn {
+		v.SubnetWindowSec, v.SubnetMax = cp.subnetWindowSec, cp.subnetMax
+		win := time.Duration(cp.subnetWindowSec) * time.Second
+		for i := range rows {
+			if rows[i].Subnet != "" {
+				rows[i].SubnetWindow = g.subnetLimiter.Peek(rows[i].Subnet, now, win)
+			}
+		}
+	}
+	if len(rows) > 0 {
+		ips := make([]string, len(rows))
+		for i := range rows {
+			ips[i] = rows[i].IP
+		}
+		lim := g.Stats.LimitedLookup(ips)
+		for i := range rows {
+			if l, ok := lim[rows[i].IP]; ok {
+				rows[i].RejTotal, rows[i].LastRej = l.Limited, l.Last
+			}
+		}
+	}
+	return v
 }
 
 // Reload 从 Store 读取；失败时保留当前规则。
@@ -201,6 +241,7 @@ func (g *Guard) Middleware(next http.Handler, exempt func(path string) bool) htt
 		g.Stats.Record(d, r)
 		if !d.Allow {
 			g.Traffic.Record(now, d.IP, d.Country, d.UA, d.Reason)
+			g.Freq.Record(now, d.IP, d.Country, d.Reason)
 			http.Error(w, "403 Forbidden", http.StatusForbidden)
 			return
 		}
@@ -213,6 +254,7 @@ func (g *Guard) Middleware(next http.Handler, exempt func(path string) bool) htt
 			return
 		}
 		g.Traffic.Record(now, d.IP, d.Country, d.UA, OutcomeAllowed)
+		g.Freq.Record(now, d.IP, d.Country, OutcomeAllowed)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -220,6 +262,7 @@ func (g *Guard) Middleware(next http.Handler, exempt func(path string) bool) htt
 // rateLimited 记录限速并返回 503，Retry-After 为对应窗口秒数。
 func (g *Guard) rateLimited(w http.ResponseWriter, r *http.Request, d Decision, now time.Time, retrySec int) {
 	g.Traffic.Record(now, d.IP, d.Country, d.UA, ReasonRateLimit)
+	g.Freq.Record(now, d.IP, d.Country, ReasonRateLimit)
 	g.Stats.RecordRateLimited(d, r)
 	w.Header().Set("Retry-After", strconv.Itoa(retrySec))
 	w.Header().Set("Cache-Control", "no-store")

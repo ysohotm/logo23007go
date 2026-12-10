@@ -662,3 +662,25 @@ func TestRingWraps(t *testing.T) {
 		t.Fatalf("unexpected ring %+v", rec)
 	}
 }
+
+func TestIPFreqView(t *testing.T) {
+	g, h := rateGuard(RateLimitConfig{Enabled: true, Scope: ScopeIP, WindowSec: 3600, Max: 3,
+		SubnetEnabled: true, SubnetWindowSec: 3600, SubnetMax: 100})
+	for range 5 {
+		serve(h, cfReq("1.2.3.4", "CN"))
+	}
+	serve(h, cfReq("1.2.3.9", "CN"))
+
+	v := g.IPFreqView(time.Now(), 10)
+	if v.Max != 3 || v.WindowSec != 3600 || v.SubnetMax != 100 || v.IPN != 2 || len(v.IPs) != 2 {
+		t.Fatalf("unexpected view %+v", v)
+	}
+	r := v.IPs[0]
+	if r.IP != "1.2.3.4" || r.Last5m != 5 || r.Rej5m != 2 || r.Window != 3 || r.RejTotal != 2 ||
+		r.Subnet != "1.2.3.0/24" || r.SubnetWindow < 3 {
+		t.Fatalf("unexpected row %+v", r)
+	}
+	if e := New(nil, nil).IPFreqView(time.Now(), 10); e.IPs == nil || e.IPN != 0 {
+		t.Fatalf("empty view %+v", e)
+	}
+}
