@@ -172,6 +172,9 @@ func (g *Guard) decide(cp *compiled, r *http.Request) Decision {
 		d.Allow, d.Reason = true, ReasonUA
 	case d.Country == "":
 		d.Allow, d.Reason = cp.cfg.AllowNoCountry, ReasonNoCountry
+	case len(cp.countries) == 0:
+		// 放行国家为空表示不限国家
+		d.Allow, d.Reason = true, ReasonCountry
 	default:
 		_, ok := cp.countries[d.Country]
 		d.Allow, d.Reason = ok, ReasonCountry

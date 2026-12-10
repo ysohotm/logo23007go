@@ -357,6 +357,42 @@ func TestDecideBlacklistIgnoredWhenDisabled(t *testing.T) {
 	}
 }
 
+func TestDecideEmptyCountriesMeansAny(t *testing.T) {
+	for name, countries := range map[string][]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			c := DefaultConfig()
+			c.Countries = countries
+			c.AllowNoCountry = false
+			c.BlockIPs = []string{"5.6.0.0/16"}
+			nc, err := c.Normalize()
+			if err != nil {
+				t.Fatalf("Normalize with empty Countries: %v", err)
+			}
+			if len(nc.Countries) != 0 {
+				t.Fatalf("expected empty Countries after Normalize, got %v", nc.Countries)
+			}
+			g := New(nil, nil)
+			g.Apply(nc)
+			cases := []struct {
+				name   string
+				r      *http.Request
+				allow  bool
+				reason string
+			}{
+				{"US allowed", cfReq("1.2.3.4", "US"), true, ReasonCountry},
+				{"CN allowed", cfReq("1.2.3.4", "CN"), true, ReasonCountry},
+				{"no country denied", req("8.8.8.8:1", "Mozilla", nil), false, ReasonDenied},
+				{"blacklist still wins", cfReq("5.6.7.8", "US"), false, ReasonBlacklist},
+			}
+			for _, tc := range cases {
+				if d := g.Decide(tc.r); d.Allow != tc.allow || d.Reason != tc.reason {
+					t.Errorf("%s: got allow=%v reason=%s (ip=%s country=%s), want allow=%v reason=%s", tc.name, d.Allow, d.Reason, d.IP, d.Country, tc.allow, tc.reason)
+				}
+			}
+		})
+	}
+}
+
 // sumMinutes 合计最近 2 分钟，避免请求与查询跨分钟边界导致抖动。
 func sumMinutes(g *Guard) MinuteCount {
 	var s MinuteCount

@@ -40,8 +40,8 @@
     <div class="grid cols-2">
       <div class="card">
         <h2>放行国家</h2>
-        <p class="muted" style="margin:0 0 12px">ISO 两位国家码，逗号、空格或换行分隔。</p>
-        <input id="countries" type="text" placeholder="HK, CN, SG" />
+        <p class="muted" style="margin:0 0 12px">ISO 两位国家码，逗号、空格或换行分隔。留空 = 不限国家（所有国家放行）；填写则只放行列出的国家（如 HK, CN, SG）。</p>
+        <input id="countries" type="text" placeholder="留空 = 不限国家；如 HK, CN, SG" />
         <h2>UA 白名单</h2>
         <p class="muted" style="margin:0 0 12px">每行一个关键字，User-Agent 包含即放行（不区分大小写）。</p>
         <textarea id="uas" spellcheck="false"></textarea>
@@ -186,10 +186,6 @@
       const tooWide = body.block_ips.find(x => /\/0$/.test(x));
       if (tooWide) {
         toast(`黑名单「${tooWide}」会屏蔽全部地址，请改用更小的网段`, false);
-        return;
-      }
-      if (body.enabled && !body.countries.length && !body.ips.length && !body.uas.length && !body.allow_no_country) {
-        toast('当前规则会拒绝所有业务请求，请至少保留一项放行条件', false);
         return;
       }
       $('btnSave').disabled = true;
