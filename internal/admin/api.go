@@ -652,9 +652,17 @@ func (a *API) handleStats(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 200
 	}
+	ipLimit, _ := strconv.Atoi(r.URL.Query().Get("ip_limit"))
+	if ipLimit <= 0 {
+		ipLimit = 200
+	}
+	if ipLimit > 2000 {
+		ipLimit = 2000
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"stats":  a.Guard.Stats.Snapshot(),
-		"recent": a.Guard.Stats.Recent(limit),
+		"stats":       a.Guard.Stats.Snapshot(),
+		"recent":      a.Guard.Stats.Recent(limit),
+		"limited_ips": a.Guard.Stats.LimitedIPs(ipLimit),
 	})
 }
 

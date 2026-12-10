@@ -12,6 +12,7 @@
     .pill.warn { background: rgba(217, 119, 6, .14); color: #b45309; }
     @media (prefers-color-scheme: dark) { .pill.warn { background: rgba(251, 191, 36, .14); color: #fbbf24; } }
     td.reason { white-space: nowrap; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     @media (max-width: 639px) {
       .recent-table th, .recent-table td { padding: 6px 8px; white-space: nowrap; line-height: 1.35; }
       .recent-table .date { display: none; }
@@ -47,7 +48,18 @@
     </div>
 
     <div class="card">
-      <h2>最近拦截 / 限速（最多 500 条，进程内存，重启清空）</h2>
+      <h2>被限速 IP</h2>
+      <p class="muted" style="margin:0">统计起点以来，按被限速次数排序，最多 200 个；进程内存，重启清空</p>
+      <div class="table-wrap" style="margin-top:12px">
+        <table class="recent-table">
+          <thead><tr><th>IP</th><th class="num">请求数</th><th class="num">被限速</th><th class="num">占比</th><th>国家</th><th>网段</th><th>最后限速</th></tr></thead>
+          <tbody id="limitedRows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>最近拦截（403，最多 500 条，进程内存，重启清空）</h2>
       <div class="table-wrap" style="margin-top:12px">
         <table class="recent-table">
           <thead><tr><th>时间</th><th>原因</th><th>IP</th><th>国家</th><th>请求</th><th>User-Agent</th></tr></thead>
@@ -65,8 +77,15 @@
         : `<span class="pill err">${escapeHtml('403 拦截')}</span>`;
     }
 
+    function timeCell(v) {
+      const t = fmtTime(v), i = t.lastIndexOf(' ') + 1;
+      return `<span class="date">${escapeHtml(t.slice(0, i))}</span>${escapeHtml(t.slice(i))}`;
+    }
+
+    function fmtNum(x) { return Number(x || 0).toLocaleString(); }
+
     async function load() {
-      const data = await api('GET', '/api/ipguard/stats?limit=500');
+      const data = await api('GET', '/api/ipguard/stats?limit=500&ip_limit=200');
       const s = data.stats, a = s.allowed || {};
       $('sBlocked').textContent = s.blocked;
       $('sRateLimited').textContent = s.rate_limited || 0;
@@ -77,9 +96,23 @@
       $('countries').innerHTML = (s.blocked_countries || []).length
         ? s.blocked_countries.map(c => `<span class="pill err">${escapeHtml(c.country)} · ${c.count}</span>`).join('')
         : '<span class="muted">暂无拦截</span>';
+      $('limitedRows').innerHTML = (data.limited_ips || []).map(r => {
+        const req = Number(r.requests) || 0, lim = Number(r.limited) || 0;
+        const pct = req > 0 ? Math.round(lim / req * 100) + '%' : '-';
+        return `
+        <tr>
+          <td class="mono">${escapeHtml(r.ip)}</td>
+          <td class="num">${fmtNum(req)}</td>
+          <td class="num">${fmtNum(lim)}</td>
+          <td class="num">${pct}</td>
+          <td>${escapeHtml(r.country || '-')}</td>
+          <td class="mono">${escapeHtml(r.subnet || '-')}</td>
+          <td class="mono">${timeCell(r.last)}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="7" class="muted">暂无限速</td></tr>';
       $('rows').innerHTML = (data.recent || []).map(r => `
         <tr>
-          <td class="mono">${(t => `<span class="date">${escapeHtml(t.slice(0, t.lastIndexOf(' ') + 1))}</span>${escapeHtml(t.slice(t.lastIndexOf(' ') + 1))}`)(fmtTime(r.time))}</td>
+          <td class="mono">${timeCell(r.time)}</td>
           <td class="reason">${reasonPill(r.reason)}</td>
           <td class="mono">${escapeHtml(r.ip)}</td>
           <td>${escapeHtml(r.country || '-')}</td>

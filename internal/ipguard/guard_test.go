@@ -198,8 +198,12 @@ func TestMiddlewareRateLimitPerIP(t *testing.T) {
 		t.Fatalf("unexpected stats %+v", snap)
 	}
 	rec := g.Stats.Recent(10)
-	if len(rec) != 2 || rec[0].Reason != ReasonDenied || rec[1].Reason != ReasonRateLimit || rec[1].IP != "1.2.3.4" {
+	if len(rec) != 1 || rec[0].Reason != ReasonDenied {
 		t.Fatalf("unexpected recent %+v", rec)
+	}
+	lim := g.Stats.LimitedIPs(0)
+	if len(lim) != 1 || lim[0].IP != "1.2.3.4" || lim[0].Limited != 1 || lim[0].Requests != 4 {
+		t.Fatalf("unexpected limited ips %+v", lim)
 	}
 	g.Stats.Reset()
 	if g.Stats.Snapshot().RateLimited != 0 {
