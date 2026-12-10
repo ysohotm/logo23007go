@@ -12,6 +12,11 @@
     .pill.warn { background: rgba(217, 119, 6, .14); color: #b45309; }
     @media (prefers-color-scheme: dark) { .pill.warn { background: rgba(251, 191, 36, .14); color: #fbbf24; } }
     td.reason { white-space: nowrap; }
+    @media (max-width: 639px) {
+      .recent-table th, .recent-table td { padding: 6px 8px; white-space: nowrap; line-height: 1.35; }
+      .recent-table .date { display: none; }
+      .recent-table td.path, .recent-table td.ua { max-width: 220px; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
+    }
   </style>
 </head>
 <body>
@@ -44,7 +49,7 @@
     <div class="card">
       <h2>最近拦截 / 限速（最多 500 条，进程内存，重启清空）</h2>
       <div class="table-wrap" style="margin-top:12px">
-        <table>
+        <table class="recent-table">
           <thead><tr><th>时间</th><th>原因</th><th>IP</th><th>国家</th><th>请求</th><th>User-Agent</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
@@ -74,12 +79,12 @@
         : '<span class="muted">暂无拦截</span>';
       $('rows').innerHTML = (data.recent || []).map(r => `
         <tr>
-          <td class="mono">${escapeHtml(fmtTime(r.time))}</td>
+          <td class="mono">${(t => `<span class="date">${escapeHtml(t.slice(0, t.lastIndexOf(' ') + 1))}</span>${escapeHtml(t.slice(t.lastIndexOf(' ') + 1))}`)(fmtTime(r.time))}</td>
           <td class="reason">${reasonPill(r.reason)}</td>
           <td class="mono">${escapeHtml(r.ip)}</td>
           <td>${escapeHtml(r.country || '-')}</td>
-          <td class="path mono">${escapeHtml(r.method)} ${escapeHtml(r.host)}${escapeHtml(r.path)}</td>
-          <td class="ua">${escapeHtml(r.ua || '-')}</td>
+          <td class="path mono" title="${escapeHtml(r.method + ' ' + r.host + r.path)}">${escapeHtml(r.method)} ${escapeHtml(r.host)}${escapeHtml(r.path)}</td>
+          <td class="ua" title="${escapeHtml(r.ua || '')}">${escapeHtml(r.ua || '-')}</td>
         </tr>`).join('') || '<tr><td colspan="6" class="muted">暂无记录</td></tr>';
     }
 
