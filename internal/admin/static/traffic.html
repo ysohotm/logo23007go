@@ -6,23 +6,8 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>访问分析 · logo23007 后台</title>
   <link rel="stylesheet" href="common.css" />
+  <script src="common.js"></script>
   <style>
-    :root {
-      --c-allow: rgba(34, 197, 94, .62);
-      --c-deny: #ef4444;
-      --c-black: #b91c1c;
-      --c-rate: #f59e0b;
-      --c-track: rgba(15, 23, 42, .04);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --c-allow: rgba(74, 222, 128, .5);
-        --c-deny: #f87171;
-        --c-black: #dc2626;
-        --c-rate: #fbbf24;
-        --c-track: rgba(148, 163, 184, .06);
-      }
-    }
     @media (max-width: 639px) {
       .grid.cols-4.stats { grid-template-columns: repeat(2, 1fr); gap: 12px; }
       .stats .card { padding: 16px; }
@@ -197,7 +182,6 @@
     </div>
   </div>
 
-  <script src="common.js"></script>
   <script>
     let groups = [];
     let visible = [];

@@ -6,6 +6,7 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>关键词图片池 · logo23007 后台</title>
   <link rel="stylesheet" href="common.css" />
+  <script src="common.js"></script>
   <style>
     input[type=number], input[type=search], select, textarea {
       width: 100%; padding: 10px 14px; border-radius: 12px;
@@ -237,7 +238,6 @@
     </div>
   </div>
 
-  <script src="common.js"></script>
   <script>
     let kwPage = 1;
     let kwTotal = 0;
@@ -313,8 +313,8 @@
           `<div class="stat"><div class="num">${queueLen}<span style="font-size:.85rem;font-weight:500;color:var(--muted)"> / ${queueCap}</span></div><div class="muted">队列</div></div>` +
           `<div class="stat"><div class="num">${inflight}</div><div class="muted">处理中</div></div>` +
           `<div class="stat"><div class="num">${active}<span style="font-size:.85rem;font-weight:500;color:var(--muted)"> / ${workers}</span></div><div class="muted">正在出图</div></div>` +
-          `<div class="stat"><div class="num">${completed}</div><div class="muted">已完成</div></div>` +
-          `<div class="stat"><div class="num">${failed}</div><div class="muted">失败</div></div>`;
+          `<div class="stat"><div class="num">${fmtNum(completed)}</div><div class="muted">已完成</div></div>` +
+          `<div class="stat"><div class="num">${fmtNum(failed)}</div><div class="muted">失败</div></div>`;
         const bar = $('genProgressBar');
         const fill = bar.querySelector('span');
         if (busy) {
@@ -368,7 +368,7 @@
         kwTotal = Number(data.total) || 0;
         kwPage = Number(data.page) || kwPage;
         const totalPages = kwPageCount();
-        $('kwPageMeta').textContent = `第 ${kwPage}/${totalPages} 页 · 共 ${kwTotal} 词`;
+        $('kwPageMeta').textContent = `第 ${kwPage}/${totalPages} 页 · 共 ${fmtNum(kwTotal)} 词`;
         $('btnKwPrev').disabled = kwPage <= 1;
         $('btnKwNext').disabled = kwPage >= totalPages;
         if (!keywords.length) {
@@ -500,10 +500,10 @@
         const denom = poolHits + liveOk;
         const hitRate = denom > 0 ? ((poolHits / denom) * 100).toFixed(1) + '%' : '—';
         hits.innerHTML =
-          `<div class="stat"><div class="num">${poolHits}</div><div class="muted">预生成命中</div></div>` +
-          `<div class="stat"><div class="num">${liveOk}</div><div class="muted">实时生成</div></div>` +
+          `<div class="stat"><div class="num">${fmtNum(poolHits)}</div><div class="muted">预生成命中</div></div>` +
+          `<div class="stat"><div class="num">${fmtNum(liveOk)}</div><div class="muted">实时生成</div></div>` +
           `<div class="stat"><div class="num">${hitRate}</div><div class="muted">命中率</div></div>`;
-        meta.textContent = `合计 ${total} 次${since ? ' · ' + since : ''}`;
+        meta.textContent = `合计 ${fmtNum(total)} 次${since ? ' · 自 ' + fmtTime(data.since) : ''}`;
         if (!sizes.length) {
           list.innerHTML = '<p class="muted" style="margin:0">暂无出图请求记录（可刷新）</p>';
           return;
@@ -512,7 +512,7 @@
           const count = sz.count || 0;
           const pct = total > 0 ? ((count / total) * 100).toFixed(1) : '0.0';
           const pooled = sz.pooled ? '是' : '否';
-          return `<div class="kw-row"><span class="kw-text">${sz.w}×${sz.h}</span><span class="kw-chips"><span class="kw-chip">${count} 次</span><span class="kw-chip">${pct}%</span><span class="kw-chip ${sz.pooled ? 'done' : 'todo'}">白名单 ${pooled}</span></span></div>`;
+          return `<div class="kw-row"><span class="kw-text">${sz.w}×${sz.h}</span><span class="kw-chips"><span class="kw-chip">${fmtNum(count)} 次</span><span class="kw-chip">${pct}%</span><span class="kw-chip ${sz.pooled ? 'done' : 'todo'}">白名单 ${pooled}</span></span></div>`;
         }).join('');
       } catch (err) {
         toast(err.message, false);

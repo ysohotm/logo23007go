@@ -6,10 +6,15 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>登录 · logo23007 后台</title>
   <link rel="stylesheet" href="common.css" />
+  <script src="common.js"></script>
 </head>
 <body>
   <div class="wrap narrow">
-    <h1>logo23007 · 后台</h1>
+    <div class="login-brand">
+      <span class="brand-mark">L</span>
+      <h1>logo23007 · 后台</h1>
+      <p class="muted">图床访问限制与封面图片池管理</p>
+    </div>
     <form id="loginCard" class="card" autocomplete="on">
       <h2 id="loginTitle">登录</h2>
       <p id="loginHint" class="muted" style="margin:0 0 20px"></p>
@@ -22,7 +27,6 @@
       <button id="btnLogin" class="full" type="submit">登录</button>
     </form>
   </div>
-  <script src="common.js"></script>
   <script>
     let setupMode = false;
     function setSetupUI(needSetup) {

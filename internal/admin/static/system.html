@@ -6,6 +6,7 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>系统状态 · logo23007 后台</title>
   <link rel="stylesheet" href="common.css" />
+  <script src="common.js"></script>
   <style>
     @media (max-width: 639px) {
       .grid.cols-4.stats { grid-template-columns: repeat(2, 1fr); gap: 12px; }
@@ -17,10 +18,7 @@
     .stats .sub { margin-top: 4px; font-size: .8rem; }
     .bar-track {
       margin-top: 10px; height: 6px; border-radius: 999px; overflow: hidden;
-      background: rgba(15, 23, 42, .08);
-    }
-    @media (prefers-color-scheme: dark) {
-      .bar-track { background: rgba(148, 163, 184, .16); }
+      background: var(--track);
     }
     .bar-fill {
       height: 100%; width: 0; border-radius: 999px;
@@ -97,7 +95,6 @@
     </div>
   </div>
 
-  <script src="common.js"></script>
   <script>
     const LS_KEY = 'logo23007_sys_refresh_sec';
     let timer = null;

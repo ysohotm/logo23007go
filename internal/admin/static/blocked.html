@@ -6,15 +6,12 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>拦截记录 · logo23007 后台</title>
   <link rel="stylesheet" href="common.css" />
+  <script src="common.js"></script>
   <style>
     @media (min-width: 640px) and (max-width: 1023px) { .grid.cols-5 { grid-template-columns: repeat(2, 1fr); } }
     @media (min-width: 1024px) { .grid.cols-5 { grid-template-columns: repeat(5, 1fr); } }
-    .pill.warn { background: rgba(217, 119, 6, .14); color: #b45309; }
-    @media (prefers-color-scheme: dark) { .pill.warn { background: rgba(251, 191, 36, .14); color: #fbbf24; } }
     td.reason { white-space: nowrap; }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-    .pill.ok { background: rgba(16, 185, 129, .14); color: #047857; }
-    @media (prefers-color-scheme: dark) { .pill.ok { background: rgba(52, 211, 153, .14); color: #34d399; } }
     .freq-card { padding-left: 0; padding-right: 0; padding-bottom: 0; overflow: hidden; }
     .freq-card .card-head { padding: 0 24px; }
     input.freq-filter { width: 14rem; margin: 0; }
@@ -22,9 +19,8 @@
     .freq-table th, .freq-table td { padding-left: 12px; padding-right: 12px; }
     .freq-table thead th {
       position: sticky; top: 0; z-index: 2; white-space: nowrap;
-      background: rgba(248, 250, 252, .82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      background: var(--thead-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     }
-    @media (prefers-color-scheme: dark) { .freq-table thead th { background: rgba(15, 23, 42, .82); } }
     .freq-table th.sortable { cursor: pointer; user-select: none; transition: all .3s ease-in-out; }
     .freq-table th.sortable:hover { color: var(--text); }
     .freq-table th.sortable.active { color: var(--accent); }
@@ -37,8 +33,7 @@
     .bar-track { height: 6px; width: 100%; border-radius: 999px; overflow: hidden; background: rgba(148, 163, 184, .2); }
     .bar-fill { height: 100%; border-radius: 999px; transition: all .3s ease-in-out; }
     .tiny { font-size: .7rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .rej-hot { font-weight: 600; color: #e11d48; }
-    @media (prefers-color-scheme: dark) { .rej-hot { color: #fb7185; } }
+    .rej-hot { font-weight: 600; color: var(--rose); }
     .rej-zero { color: var(--muted); }
     .freq-foot { margin: 0; padding: 12px 24px; border-top: 1px solid var(--border); font-size: .75rem; color: var(--muted); }
     @media (max-width: 639px) {
@@ -125,7 +120,6 @@
     </div>
   </div>
 
-  <script src="common.js"></script>
   <script>
     function reasonPill(reason) {
       return reason === 'rate_limit'
@@ -246,14 +240,14 @@
     async function load() {
       const data = await api('GET', '/api/ipguard/stats?limit=500&ip_limit=200');
       const s = data.stats, a = s.allowed || {};
-      $('sBlocked').textContent = s.blocked;
-      $('sRateLimited').textContent = s.rate_limited || 0;
-      $('sCountry').textContent = a.country || 0;
-      $('sWhite').textContent = (a.ip || 0) + (a.ua || 0);
-      $('sNoCountry').textContent = a.no_country || 0;
-      $('since').textContent = '统计起点：' + fmtTime(s.since) + (a.disabled ? `；规则关闭期间放行 ${a.disabled}` : '');
+      $('sBlocked').textContent = fmtNum(s.blocked);
+      $('sRateLimited').textContent = fmtNum(s.rate_limited);
+      $('sCountry').textContent = fmtNum(a.country);
+      $('sWhite').textContent = fmtNum((a.ip || 0) + (a.ua || 0));
+      $('sNoCountry').textContent = fmtNum(a.no_country);
+      $('since').textContent = '统计起点：' + fmtTime(s.since) + (a.disabled ? `；规则关闭期间放行 ${fmtNum(a.disabled)}` : '');
       $('countries').innerHTML = (s.blocked_countries || []).length
-        ? s.blocked_countries.map(c => `<span class="pill err">${escapeHtml(c.country)} · ${c.count}</span>`).join('')
+        ? s.blocked_countries.map(c => `<span class="pill err">${escapeHtml(c.country || '-')} · ${fmtNum(c.count)}</span>`).join('')
         : '<span class="muted">暂无拦截</span>';
       freqData = data.ip_freq || null;
       renderFreq();

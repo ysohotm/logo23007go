@@ -6,6 +6,7 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>账号 · logo23007 后台</title>
   <link rel="stylesheet" href="common.css" />
+  <script src="common.js"></script>
 </head>
 <body>
   <div class="wrap">
@@ -26,7 +27,6 @@
     </form>
   </div>
 
-  <script src="common.js"></script>
   <script>
     async function loadMe() {
       const me = await api('GET', '/api/auth/me');
