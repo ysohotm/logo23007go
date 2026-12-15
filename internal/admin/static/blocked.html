@@ -50,7 +50,7 @@
       .freq-foot { padding: 10px 16px; }
       .recent-table th, .recent-table td { padding: 6px 8px; white-space: nowrap; line-height: 1.35; }
       .recent-table .date { display: none; }
-      .recent-table td.path, .recent-table td.ua { max-width: 220px; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
+      .recent-table td.path, .recent-table td.ua, .recent-table td.referer { max-width: 220px; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
     }
   </style>
 </head>
@@ -113,7 +113,7 @@
       <h2>最近拦截（403，最多 500 条，进程内存，重启清空）</h2>
       <div class="table-wrap" style="margin-top:12px">
         <table class="recent-table">
-          <thead><tr><th>时间</th><th>原因</th><th>IP</th><th>国家</th><th>请求</th><th>User-Agent</th></tr></thead>
+          <thead><tr><th>时间</th><th>原因</th><th>IP</th><th>国家</th><th>请求</th><th>来路</th><th>User-Agent</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
@@ -251,15 +251,20 @@
         : '<span class="muted">暂无拦截</span>';
       freqData = data.ip_freq || null;
       renderFreq();
-      $('rows').innerHTML = (data.recent || []).map(r => `
+      $('rows').innerHTML = (data.recent || []).map(r => {
+        const ref = (r.referer || '').trim();
+        const refLabel = ref ? ref : '(空)';
+        return `
         <tr>
           <td class="mono">${timeCell(r.time)}</td>
           <td class="reason">${reasonPill(r.reason)}</td>
           <td class="mono">${escapeHtml(r.ip)}</td>
           <td>${escapeHtml(r.country || '-')}</td>
           <td class="path mono" title="${escapeHtml(r.method + ' ' + r.host + r.path)}">${escapeHtml(r.method)} ${escapeHtml(r.host)}${escapeHtml(r.path)}</td>
+          <td class="referer${ref ? '' : ' muted'}" title="${escapeHtml(ref)}">${escapeHtml(refLabel)}</td>
           <td class="ua" title="${escapeHtml(r.ua || '')}">${escapeHtml(r.ua || '-')}</td>
-        </tr>`).join('') || '<tr><td colspan="6" class="muted">暂无记录</td></tr>';
+        </tr>`;
+      }).join('') || '<tr><td colspan="7" class="muted">暂无记录</td></tr>';
     }
 
     $('btnRefresh').onclick = () => load().catch(e => toast(e.message, false));

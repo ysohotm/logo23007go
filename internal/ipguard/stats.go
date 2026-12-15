@@ -12,6 +12,7 @@ type BlockedEntry struct {
 	IP      string    `json:"ip"`
 	Country string    `json:"country"`
 	UA      string    `json:"ua"`
+	Referer string    `json:"referer"` // HTTP Referer；空表示无来路
 	Method  string    `json:"method"`
 	Host    string    `json:"host"`
 	Path    string    `json:"path"`
@@ -188,12 +189,16 @@ func (s *Stats) push(d Decision, r *http.Request, reason string) {
 	if len(ua) > 300 {
 		ua = ua[:300]
 	}
+	referer := r.Referer()
+	if len(referer) > 500 {
+		referer = referer[:500]
+	}
 	path := r.URL.RequestURI()
 	if len(path) > 500 {
 		path = path[:500]
 	}
 	s.ring[s.next] = BlockedEntry{
-		Time: time.Now(), IP: d.IP, Country: d.Country, UA: ua,
+		Time: time.Now(), IP: d.IP, Country: d.Country, UA: ua, Referer: referer,
 		Method: r.Method, Host: r.Host, Path: path, Reason: reason,
 	}
 	s.next = (s.next + 1) % len(s.ring)

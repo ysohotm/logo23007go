@@ -113,6 +113,29 @@ func TestStatsRecentExcludesRateLimited(t *testing.T) {
 	}
 }
 
+func TestStatsRecentCapturesReferer(t *testing.T) {
+	s := NewStats(16)
+
+	withRef := httptest.NewRequest("GET", "/vod/a", nil)
+	withRef.Header.Set("Referer", "https://example.com/from?q=1")
+	s.Record(Decision{Allow: false, Reason: ReasonDenied, IP: "1.1.1.1", Country: "US", UA: "bot"}, withRef)
+
+	empty := httptest.NewRequest("GET", "/vod/b", nil)
+	s.Record(Decision{Allow: false, Reason: ReasonBlacklist, IP: "2.2.2.2", Country: "RU", UA: "x"}, empty)
+
+	recent := s.Recent(0)
+	if len(recent) != 2 {
+		t.Fatalf("Recent len = %d, want 2: %+v", len(recent), recent)
+	}
+	// 新的在前：empty 后写入
+	if recent[0].Referer != "" || recent[0].IP != "2.2.2.2" {
+		t.Fatalf("empty referer entry = %+v", recent[0])
+	}
+	if recent[1].Referer != "https://example.com/from?q=1" || recent[1].IP != "1.1.1.1" {
+		t.Fatalf("with referer entry = %+v", recent[1])
+	}
+}
+
 func TestStatsResetClearsLimited(t *testing.T) {
 	s := NewStats(16)
 	r := httptest.NewRequest("GET", "/", nil)
