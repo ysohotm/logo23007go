@@ -22,7 +22,18 @@ mkdir -p \
   "$HOST_DATA/fonts" \
   "$HOST_DATA/images" \
   "$HOST_DATA/cache/covers" \
-  "$HOST_DATA/cache/bg"
+  "$HOST_DATA/cache/bg" \
+  "$HOST_DATA/geo"
+
+# IP 地理库（ip2region xdb）缺失时仅警告，不退出（应用 fail-open，全部显示「未知」）
+if [[ ! -f "$HOST_DATA/geo/ip2region_v4.xdb" ]]; then
+  echo "################################################################" >&2
+  echo "!! 警告: 缺少 $HOST_DATA/geo/ip2region_v4.xdb" >&2
+  echo "!! IP 查询 / 访问分析的位置与运营商将全部显示「未知」" >&2
+  echo "!! 上传示例:" >&2
+  echo "!!   scp /root/code/was23003/waspy/config/ip2region_v4.xdb root@104.238.220.50:$HOST_DATA/geo/" >&2
+  echo "################################################################" >&2
+fi
 
 DBCONN_FILE="${DBCONN_FILE:-$HOST_DATA/.dbconn}"
 

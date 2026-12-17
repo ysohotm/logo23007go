@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"logo23007go/internal/coverpool"
 	"logo23007go/internal/db"
+	"logo23007go/internal/geoip"
 	"logo23007go/internal/ipguard"
 	"logo23007go/internal/sysmetrics"
 )
@@ -93,7 +95,11 @@ func newTestMux() *http.ServeMux {
 
 func newTestAPI() (*API, *http.ServeMux) {
 	mux := http.NewServeMux()
-	a := &API{Auth: &fakeAuth{sessions: map[string]bool{}}, Guard: ipguard.New(nil, nil)}
+	a := &API{
+		Auth:  &fakeAuth{sessions: map[string]bool{}},
+		Guard: ipguard.New(nil, nil),
+		Geo:   geoip.New("/nonexistent/v4.xdb", ""),
+	}
 	a.Mount(mux)
 	MountUI(mux)
 	return a, mux
@@ -391,6 +397,20 @@ func TestTraffic(t *testing.T) {
 	g := findGroup(t, out, "8.8.8.0/24")
 	if g == nil || g["count"].(float64) != 3 || g["blacklisted"] != false {
 		t.Fatalf("recent group 8.8.8.0/24: %v", out["recent"])
+	}
+	for _, k := range []string{"location", "operator", "asn", "kind", "kind_label", "geo_ip", "top_ip"} {
+		if _, ok := g[k]; !ok {
+			t.Fatalf("group missing key %q: %v", k, g)
+		}
+	}
+	if g["location"] != "未知" {
+		t.Fatalf("location with no geo db = %v, want 未知", g["location"])
+	}
+	recent, _ := out["recent"].(map[string]any)
+	for _, k := range []string{"total", "capacity", "oldest", "groups", "subnets"} {
+		if _, ok := recent[k]; !ok {
+			t.Fatalf("recent missing key %q: %v", k, recent)
+		}
 	}
 
 	for q, want := range map[string]int{"": 10, "?minutes=0": 1, "?minutes=999": 60, "?minutes=abc": 10} {
@@ -1307,5 +1327,157 @@ func TestIsExemptPath(t *testing.T) {
 		if IsExemptPath(p) != want {
 			t.Fatalf("IsExemptPath(%q) != %v", p, want)
 		}
+	}
+}
+
+func TestLookupRequireAuth(t *testing.T) {
+	mux := newTestMux()
+	if code, _ := do(t, mux, "GET", "/api/ipguard/lookup?ip=8.8.8.8", "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET lookup should be 401, got %d", code)
+	}
+	if code, _ := do(t, mux, "POST", "/api/ipguard/lookup", "", map[string]any{"ips": []string{"8.8.8.8"}}); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST lookup should be 401, got %d", code)
+	}
+}
+
+func TestLookupGet(t *testing.T) {
+	mux := newTestMux()
+	tok := setupToken(t, mux)
+	code, out := do(t, mux, "GET", "/api/ipguard/lookup?ip=8.8.8.8", tok, nil)
+	item, _ := out["item"].(map[string]any)
+	if code != 200 || out["ok"] != true || out["ready"] != false || item["ip"] != "8.8.8.8" || item["location"] != "未知" {
+		t.Fatalf("lookup get: %d %v", code, out)
+	}
+	code, out = do(t, mux, "GET", "/api/ipguard/lookup?ip=bad", tok, nil)
+	item, _ = out["item"].(map[string]any)
+	if code != 200 || item["error"] != "invalid ip" {
+		t.Fatalf("lookup invalid: %d %v", code, out)
+	}
+	if code, _ := do(t, mux, "GET", "/api/ipguard/lookup", tok, nil); code != 400 {
+		t.Fatalf("missing ip should 400, got %d", code)
+	}
+}
+
+func TestLookupPost(t *testing.T) {
+	mux := newTestMux()
+	tok := setupToken(t, mux)
+
+	code, out := do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{
+		"ips": []string{" 8.8.8.8 ", "8.8.8.8", "", "   ", "1.1.1.1", "not-an-ip"},
+	})
+	if code != 200 || out["ok"] != true {
+		t.Fatalf("lookup: %d %v", code, out)
+	}
+	if out["total"] != float64(3) || out["matched"] != float64(3) || out["ready"] != false {
+		t.Fatalf("total/matched/ready: %v", out)
+	}
+	items, _ := out["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("items = %v", items)
+	}
+	wantIPs := []string{"8.8.8.8", "1.1.1.1", "not-an-ip"}
+	for i, w := range wantIPs {
+		it, _ := items[i].(map[string]any)
+		if it["ip"] != w {
+			t.Fatalf("items[%d].ip = %v, want %s (order preserved)", i, it["ip"], w)
+		}
+	}
+	if bad, _ := items[2].(map[string]any); bad["error"] != "invalid ip" {
+		t.Fatalf("invalid ip item: %v", bad)
+	}
+
+	// 空 / 全空白
+	for _, ips := range [][]string{{}, {"", "  "}, nil} {
+		if code, _ := do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{"ips": ips}); code != 400 {
+			t.Fatalf("empty ips %v should 400, got %d", ips, code)
+		}
+	}
+
+	// 超过 500
+	many := make([]string, 0, 501)
+	for i := 0; i < 501; i++ {
+		many = append(many, fmt.Sprintf("10.0.%d.%d", i/250, i%250+1))
+	}
+	code, out = do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{"ips": many})
+	if code != 400 || out["error"] != "最多一次查询 500 个 IP" {
+		t.Fatalf(">500 should 400: %d %v", code, out)
+	}
+	// 恰好 500（含重复不计）
+	code, out = do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{"ips": append(many[:500:500], many[0])})
+	if code != 200 || out["total"] != float64(500) {
+		t.Fatalf("500 unique should pass: %d total=%v", code, out["total"])
+	}
+}
+
+func TestLookupPostFilterUnknown(t *testing.T) {
+	mux := newTestMux()
+	tok := setupToken(t, mux)
+
+	code, out := do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{
+		"ips":    []string{"8.8.8.8", "not-an-ip"},
+		"filter": map[string]any{"country": "未知"},
+	})
+	if code != 200 || out["total"] != float64(2) {
+		t.Fatalf("filter unknown: %d %v", code, out)
+	}
+	items, ok := out["items"].([]any)
+	if !ok {
+		t.Fatalf("items must be non-nil array: %v", out)
+	}
+	if out["matched"] != float64(len(items)) || len(items) < 1 {
+		t.Fatalf("country=未知 should match legit-but-unknown ip: %v", out)
+	}
+	if it, _ := items[0].(map[string]any); it["ip"] != "8.8.8.8" {
+		t.Fatalf("first match = %v, want 8.8.8.8", it)
+	}
+
+	// 库未就绪时具体国家匹配不到
+	code, out = do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{
+		"ips":    []string{"8.8.8.8"},
+		"filter": map[string]any{"country": "United States"},
+	})
+	items, ok = out["items"].([]any)
+	if code != 200 || !ok || len(items) != 0 || out["matched"] != float64(0) || out["total"] != float64(1) {
+		t.Fatalf("filter US without db: %d %v", code, out)
+	}
+}
+
+func TestLookupPostIntegration(t *testing.T) {
+	const xdb = "/root/code/was23003/waspy/config/ip2region_v4.xdb"
+	if _, err := os.Stat(xdb); err != nil {
+		t.Skip("ip2region_v4.xdb not present")
+	}
+	a, mux := newTestAPI()
+	a.Geo = geoip.New(xdb, "")
+	tok := setupToken(t, mux)
+
+	code, out := do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{"ips": []string{"8.8.8.8"}})
+	if code != 200 || out["ready"] != true {
+		t.Fatalf("lookup: %d %v", code, out)
+	}
+	items, _ := out["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %v", items)
+	}
+	it, _ := items[0].(map[string]any)
+	if c, _ := it["country"].(string); !strings.Contains(c, "United States") {
+		t.Fatalf("country = %v", it["country"])
+	}
+	if it["operator"] != "Google Cloud" {
+		t.Fatalf("operator = %v", it["operator"])
+	}
+
+	match := func(asn string) float64 {
+		_, out := do(t, mux, "POST", "/api/ipguard/lookup", tok, map[string]any{
+			"ips": []string{"8.8.8.8"}, "filter": map[string]any{"asn": asn},
+		})
+		m, _ := out["matched"].(float64)
+		return m
+	}
+	if match("AS15169") != 1 {
+		t.Fatal("asn AS15169 should match 8.8.8.8")
+	}
+	if match("AS1") != 0 {
+		t.Fatal("asn AS1 should not match 8.8.8.8")
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"logo23007go/internal/admin"
 	"logo23007go/internal/coverpool"
 	"logo23007go/internal/db"
+	"logo23007go/internal/geoip"
 	"logo23007go/internal/handlers"
 	"logo23007go/internal/ipguard"
 	"logo23007go/internal/logo"
@@ -177,7 +178,9 @@ func main() {
 	fs := http.FileServer(http.Dir(filepath.Join(root, "wwwroot")))
 	mux.Handle("GET /static/", http.StripPrefix("/static/", fs))
 
-	adminAPI := &admin.API{Auth: authStore, Guard: guard, CoverPool: poolConfig, Keywords: keywordStore, Pool: pool, Sys: sysmetrics.New(), SizeStats: sizeStats}
+	geoSvc := geoip.New("", "")
+	logger.Info("geoip", "ready", geoSvc.Ready())
+	adminAPI := &admin.API{Auth: authStore, Guard: guard, CoverPool: poolConfig, Keywords: keywordStore, Pool: pool, Sys: sysmetrics.New(), SizeStats: sizeStats, Geo: geoSvc}
 	if pool != nil {
 		adminAPI.Prewarm = &coverpool.Prewarmer{
 			Config:    poolConfig,

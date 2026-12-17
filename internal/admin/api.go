@@ -14,6 +14,7 @@ import (
 
 	"logo23007go/internal/coverpool"
 	"logo23007go/internal/db"
+	"logo23007go/internal/geoip"
 	"logo23007go/internal/ipguard"
 	"logo23007go/internal/sysmetrics"
 )
@@ -71,6 +72,7 @@ type API struct {
 	Pool      *coverpool.Pool
 	Sys       *sysmetrics.Collector
 	SizeStats *coverpool.SizeStats
+	Geo       *geoip.Service // nil 安全
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -190,6 +192,8 @@ func (a *API) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/ipguard/stats/reset", a.handleStatsReset)
 	mux.HandleFunc("GET /api/ipguard/check", a.handleCheck)
 	mux.HandleFunc("GET /api/ipguard/traffic", a.handleTraffic)
+	mux.HandleFunc("GET /api/ipguard/lookup", a.handleLookupGet)
+	mux.HandleFunc("POST /api/ipguard/lookup", a.handleLookupPost)
 	mux.HandleFunc("POST /api/ipguard/block", a.handleBlock)
 }
 
@@ -693,9 +697,133 @@ func (a *API) handleTraffic(w http.ResponseWriter, r *http.Request) {
 		limit = 300
 	}
 	limit = min(limit, 10000)
+	ra := a.Guard.RecentSubnets(limit)
+	view := recentView{
+		Total:    ra.Total,
+		Capacity: ra.Capacity,
+		Oldest:   ra.Oldest,
+		Groups:   make([]subnetGroupView, 0, len(ra.Groups)),
+		Subnets:  ra.Subnets,
+	}
+	for _, g := range ra.Groups {
+		info := a.Geo.LookupSubnet(g.Subnet, g.TopIP)
+		loc := info.Location
+		if loc == "" {
+			loc = "未知"
+		}
+		view.Groups = append(view.Groups, subnetGroupView{
+			SubnetGroup: g,
+			Location:    loc,
+			Operator:    info.Operator,
+			ASN:         info.ASN,
+			Kind:        info.Kind,
+			KindLabel:   info.KindLabel,
+			GeoIP:       info.IP,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"minutes": a.Guard.Traffic.Minutes(time.Now(), minutes),
-		"recent":  a.Guard.RecentSubnets(limit),
+		"recent":  view,
+	})
+}
+
+// subnetGroupView 在 ipguard.SubnetGroup 基础上附带 IP 归属地信息。
+type subnetGroupView struct {
+	ipguard.SubnetGroup
+	Location  string `json:"location"`
+	Operator  string `json:"operator"`
+	ASN       string `json:"asn"`
+	Kind      string `json:"kind"`
+	KindLabel string `json:"kind_label"`
+	GeoIP     string `json:"geo_ip"` // 查询所用代表 IP
+}
+
+// recentView 与 ipguard.RecentAccess 的 JSON 键一致，仅 groups 带归属地。
+type recentView struct {
+	Total    int               `json:"total"`
+	Capacity int               `json:"capacity"`
+	Oldest   time.Time         `json:"oldest"`
+	Groups   []subnetGroupView `json:"groups"`
+	Subnets  int               `json:"subnets"`
+}
+
+const maxLookupIPs = 500
+
+// handleLookup：GET ?ip= 单个查询；POST {"ips":[...],"filter":{...}} 批量查询并可过滤。
+func (a *API) handleLookupGet(w http.ResponseWriter, r *http.Request) {
+	if !a.authed(w, r) {
+		return
+	}
+	ip := strings.TrimSpace(r.URL.Query().Get("ip"))
+	if ip == "" {
+		writeErr(w, http.StatusBadRequest, "请填写 IP")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"ready": a.Geo.Ready(),
+		"item":  a.Geo.Lookup(ip),
+	})
+}
+
+func (a *API) handleLookupPost(w http.ResponseWriter, r *http.Request) {
+	if !a.authed(w, r) {
+		return
+	}
+	var body struct {
+		IPs    []string `json:"ips"`
+		Filter struct {
+			Country  string `json:"country"`
+			Region   string `json:"region"`
+			City     string `json:"city"`
+			Operator string `json:"operator"`
+			ASN      string `json:"asn"`
+		} `json:"filter"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	seen := make(map[string]struct{}, len(body.IPs))
+	ips := make([]string, 0, len(body.IPs))
+	for _, s := range body.IPs {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		ips = append(ips, s)
+	}
+	if len(ips) == 0 {
+		writeErr(w, http.StatusBadRequest, "请至少填写一个 IP")
+		return
+	}
+	if len(ips) > maxLookupIPs {
+		writeErr(w, http.StatusBadRequest, "最多一次查询 500 个 IP")
+		return
+	}
+	f := geoip.Filter{
+		Country:  strings.TrimSpace(body.Filter.Country),
+		Region:   strings.TrimSpace(body.Filter.Region),
+		City:     strings.TrimSpace(body.Filter.City),
+		Operator: strings.TrimSpace(body.Filter.Operator),
+		ASN:      strings.TrimSpace(body.Filter.ASN),
+	}
+	all := a.Geo.LookupMany(ips)
+	items := make([]geoip.Info, 0, len(all))
+	for _, it := range all {
+		if f.Empty() || f.Match(it) {
+			items = append(items, it)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"ready":   a.Geo.Ready(),
+		"total":   len(ips),
+		"matched": len(items),
+		"items":   items,
 	})
 }
 

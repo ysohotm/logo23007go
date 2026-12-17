@@ -7,6 +7,7 @@ require (
 	github.com/disintegration/imaging v1.6.2
 	github.com/dlecorfec/progjpeg v1.0.0
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0
+	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261202041647-ac864b6e1901
 	go.mongodb.org/mongo-driver v1.17.9
 	golang.org/x/crypto v0.26.0
 	golang.org/x/image v0.45.0
