@@ -73,6 +73,13 @@ Vary: Accept
 忘记密码时删除 Mongo 中的管理员文档后重新访问即可重建：`db.admin_user.deleteOne({_id:"admin"}); db.admin_sessions.deleteMany({})`。
 规则存 Mongo 集合 `ipguard_config`，保存即生效，各实例每 30 秒同步一次；`/ytmadmin`、`/api/*` 不受限制（API 需登录）。
 
+### IP 地理与运营商查询
+
+- 后台 ipguard 页新增「IP 查询」：输入 IP 返回位置（国家·省/州·城市）与运营商/ASN，并支持按国家 / 省/州 / 城市 / 运营商 / ASN 多条件过滤已查询结果；「访问分析」页网段表新增「位置」与「运营商/ASN」两列，同样可过滤。
+- 数据来自 ip2region xdb（`internal/geoip`，与 p2650xs floodctl 同一套）：位置取自 xdb，运营商/ASN 由 ISP 文本 + 云厂商 CIDR 规则推断，并非完整 ASN 库。
+- xdb 文件放 `app_data/geo/ip2region_v4.xdb`（v99：`/data/logomaker23007/geo/`），可选 `ip2region_v6.xdb`；也可用环境变量 `IP2REGION_V4_PATH` / `IP2REGION_V6_PATH` 覆盖路径。文件缺失时 fail-open，全部显示「未知」。
+- 接口：`GET/POST /api/ipguard/lookup`（POST body：`ips`≤500，`filter{country,region,city,operator,asn}`）；traffic 接口的 groups 附带 `location` / `operator` / `asn` / `kind` / `geo_ip`。网段取段内请求最多的 IP 作为代表 IP（`geo_ip`），结果带进程内缓存。
+
 ## Docker
 
 镜像已发布到 GHCR。**把整个 `app_data` 挂到宿主机即可**，关键词成品池和背景缓存都在其下，不必再单独挂 `cache`：

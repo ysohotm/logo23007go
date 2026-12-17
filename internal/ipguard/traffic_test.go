@@ -163,6 +163,41 @@ func TestTrafficRecentGroups(t *testing.T) {
 	}
 }
 
+func TestTrafficTopIP(t *testing.T) {
+	tr := NewTraffic(100)
+	ts := trafficBase
+	rec := func(ip string) {
+		ts = ts.Add(time.Second)
+		tr.Record(ts, ip, "", "ua", OutcomeAllowed)
+	}
+	// 1.2.3.0/24：.7 命中 3 次，.5 命中 2 次，.1 命中 1 次
+	for _, ip := range []string{"1.2.3.5", "1.2.3.7", "1.2.3.1", "1.2.3.7", "1.2.3.5", "1.2.3.7"} {
+		rec(ip)
+	}
+	// 5.6.7.0/24：并列各 2 次，取字典序最小
+	for _, ip := range []string{"5.6.7.9", "5.6.7.3", "5.6.7.9", "5.6.7.3"} {
+		rec(ip)
+	}
+	ra := tr.Recent(0)
+	if len(ra.Groups) != 2 {
+		t.Fatalf("groups=%d", len(ra.Groups))
+	}
+	for _, g := range ra.Groups {
+		switch g.Subnet {
+		case "1.2.3.0/24":
+			if g.TopIP != "1.2.3.7" || g.IPs != 3 {
+				t.Fatalf("1.2.3.0/24 %+v", g)
+			}
+		case "5.6.7.0/24":
+			if g.TopIP != "5.6.7.3" || g.IPs != 2 {
+				t.Fatalf("5.6.7.0/24 %+v", g)
+			}
+		default:
+			t.Fatalf("unexpected subnet %s", g.Subnet)
+		}
+	}
+}
+
 func TestTrafficUATruncate(t *testing.T) {
 	tr := NewTraffic(2)
 	tr.Record(trafficBase, "1.2.3.4", "", strings.Repeat("a", 500), OutcomeAllowed)

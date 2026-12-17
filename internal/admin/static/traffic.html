@@ -60,7 +60,8 @@
       padding: 16px; border-radius: 14px; background: var(--c-track); border: 1px solid var(--border); margin-bottom: 16px;
     }
     @media (min-width: 640px) { .filters { grid-template-columns: 1fr 1fr; } }
-    @media (min-width: 1024px) { .filters { grid-template-columns: 1.1fr .7fr 1.3fr auto auto; } }
+    @media (min-width: 1024px) { .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    .filters > div { min-width: 0; }
     .filters label { margin-bottom: 6px; }
     .filters input[type=text], .filters input[type=number] { margin-bottom: 0; }
     .filters .switch { margin: 0; padding: 9px 0; white-space: nowrap; }
@@ -77,7 +78,19 @@
     input[type=checkbox].pick:disabled { cursor: not-allowed; opacity: .35; transform: none; }
 
     .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-    #groupTable { min-width: 980px; }
+    #groupTable { min-width: 1320px; }
+    td.loc, td.org { max-width: 220px; }
+    td.org { max-width: 260px; }
+    td.loc .cell-text { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    td.org .org-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    td.org .cell-text { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    td.org .pill { flex: none; font-size: .68rem; padding: 1px 8px; }
+    .cell-text.fill { cursor: pointer; transition: all .3s ease-in-out; border-radius: 6px; }
+    .cell-text.fill:hover { color: var(--accent); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
+    .cell-text.fill:active { opacity: .7; }
+    .unk { color: var(--muted); opacity: .75; }
+    .toolbar-left { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; min-width: 0; }
+    button.sm:disabled { opacity: .45; cursor: not-allowed; transform: none; }
     #groupTable td { vertical-align: middle; }
     th.sortable { cursor: pointer; user-select: none; transition: all .3s ease-in-out; border-radius: 8px; }
     th.sortable:hover { color: var(--text); background: var(--accent-soft); }
@@ -144,19 +157,30 @@
           <input id="fCountry" type="text" placeholder="如 US, SG, -" autocomplete="off" />
         </div>
         <div>
-          <label for="fMin">最少请求数</label>
-          <input id="fMin" type="number" min="0" step="1" placeholder="0" />
+          <label for="fGeo">位置（国家 / 省 / 城市）</label>
+          <input id="fGeo" type="text" placeholder="如 Iowa, Singapore, 未知" autocomplete="off" />
         </div>
         <div>
-          <label for="fKeyword">关键字（网段 / UA）</label>
+          <label for="fOrg">运营商 / ASN</label>
+          <input id="fOrg" type="text" placeholder="如 Google, AS15169, 15169, 未知" autocomplete="off" />
+        </div>
+        <div>
+          <label for="fKeyword">关键字（网段 / UA / 位置 / 运营商）</label>
           <input id="fKeyword" type="text" placeholder="如 1.2.3. 或 python-requests" autocomplete="off" />
+        </div>
+        <div>
+          <label for="fMin">最少请求数</label>
+          <input id="fMin" type="number" min="0" step="1" placeholder="0" />
         </div>
         <label class="switch"><input id="fHideBlack" type="checkbox" /><span class="track"></span><span class="label">隐藏已拉黑</span></label>
         <label class="switch"><input id="fAllowedOnly" type="checkbox" /><span class="track"></span><span class="label">只看有放行流量的</span></label>
       </div>
 
       <div class="toolbar">
-        <span id="filterInfo" class="muted"></span>
+        <div class="toolbar-left">
+          <span id="filterInfo" class="muted"></span>
+          <button id="btnClear" class="secondary sm" type="button" disabled>清除过滤</button>
+        </div>
         <button id="btnBatch" class="danger" type="button" disabled>批量拉黑所选 (0)</button>
       </div>
 
@@ -167,6 +191,8 @@
               <th style="width:32px"><input id="pickAll" class="pick" type="checkbox" title="全选当前筛选结果" /></th>
               <th>网段</th>
               <th>国家</th>
+              <th>位置</th>
+              <th>运营商 / ASN</th>
               <th class="n sortable" data-sort="count">请求数<span class="arrow"></span></th>
               <th class="n sortable" data-sort="blocked">其中拦截<span class="arrow"></span></th>
               <th class="n sortable" data-sort="ips">IP 数<span class="arrow"></span></th>
@@ -252,10 +278,45 @@
         '。进程内存，重启清空。';
     }
 
+    const UNKNOWN = '未知';
+
+    function isUnknownText(s) { s = String(s == null ? '' : s).trim(); return s === '' || s === UNKNOWN; }
+
+    // 预计算小写文本，过滤时不用反复 toLowerCase
+    function prepGroup(g) {
+      const loc = isUnknownText(g.location) ? '' : String(g.location).trim();
+      const op = String(g.operator || '').trim();
+      const asn = String(g.asn || '').trim();
+      g._loc = loc.toLowerCase();
+      g._op = op.toLowerCase();
+      g._asn = asn.toLowerCase();
+      g._hay = [g.subnet, g.top_ua, loc, op, asn].map(v => String(v || '').toLowerCase()).join('\n');
+      return g;
+    }
+
+    function splitTokens(s) {
+      return String(s || '').split(/[,，]+/).map(t => t.trim().toLowerCase()).filter(Boolean);
+    }
+
+    function matchGeo(g, tokens) {
+      return tokens.some(t => t === UNKNOWN ? !g._loc : (g._loc && g._loc.includes(t)));
+    }
+
+    function matchOrg(g, tokens) {
+      return tokens.some(t => {
+        if (t === UNKNOWN) return !g._op && !g._asn;
+        const m = /^(?:as)?(\d+)$/.exec(t);
+        if (m) return g._asn === 'as' + m[1].replace(/^0+(?=\d)/, '');
+        return (g._op && g._op.includes(t)) || (g._asn && g._asn.includes(t));
+      });
+    }
+
     function readFilters() {
       const countries = $('fCountry').value.split(/[,，\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
       return {
         countries: new Set(countries),
+        geo: splitTokens($('fGeo').value),
+        org: splitTokens($('fOrg').value),
         min: Math.max(0, parseInt($('fMin').value, 10) || 0),
         keyword: $('fKeyword').value.trim().toLowerCase(),
         hideBlack: $('fHideBlack').checked,
@@ -263,15 +324,30 @@
       };
     }
 
-    function applyFilters() {
-      const f = readFilters();
+    function hasFilters(f) {
+      return f.countries.size > 0 || f.geo.length > 0 || f.org.length > 0 || f.min > 0 ||
+        f.keyword !== '' || f.hideBlack || f.allowedOnly ||
+        $('fCountry').value.trim() !== '' || $('fGeo').value.trim() !== '' ||
+        $('fOrg').value.trim() !== '' || $('fMin').value.trim() !== '';
+    }
+
+    function clearFilters() {
+      ['fCountry', 'fGeo', 'fOrg', 'fMin', 'fKeyword'].forEach(id => { $(id).value = ''; });
+      ['fHideBlack', 'fAllowedOnly'].forEach(id => { $(id).checked = false; });
+      renderGroups();
+    }
+
+    function applyFilters(f) {
+      f = f || readFilters();
       const out = groups.filter(g => {
+        if (!g._hay) prepGroup(g);
         if (f.countries.size && !f.countries.has(String(g.country || '-').toUpperCase())) return false;
         if ((g.count || 0) < f.min) return false;
         if (f.hideBlack && g.blacklisted) return false;
         if (f.allowedOnly && !((g.count || 0) > (g.blocked || 0))) return false;
-        if (f.keyword && !String(g.subnet || '').toLowerCase().includes(f.keyword) &&
-            !String(g.top_ua || '').toLowerCase().includes(f.keyword)) return false;
+        if (f.geo.length && !matchGeo(g, f.geo)) return false;
+        if (f.org.length && !matchOrg(g, f.org)) return false;
+        if (f.keyword && !g._hay.includes(f.keyword)) return false;
         return true;
       });
       out.sort((a, b) => ((a[sort.key] || 0) - (b[sort.key] || 0)) * sort.dir || (b.count || 0) - (a.count || 0) ||
@@ -292,8 +368,29 @@
       $('pickAll').indeterminate = n > 0 && n < sel.length;
     }
 
+    function locCell(g) {
+      if (isUnknownText(g.location)) return '<td class="loc" title="' + escapeHtml(g.geo_ip ? '代表 IP：' + g.geo_ip : '未知') + '"><span class="unk">未知</span></td>';
+      const loc = String(g.location).trim();
+      const tip = loc + (g.geo_ip ? '\n代表 IP：' + g.geo_ip : '');
+      return `<td class="loc" title="${escapeHtml(tip)}"><span class="cell-text fill" data-fill-geo="${escapeHtml(loc)}">${escapeHtml(loc)}</span></td>`;
+    }
+
+    function orgCell(g) {
+      const op = String(g.operator || '').trim();
+      const asn = String(g.asn || '').trim();
+      if (!op && !asn) return '<td class="org"><span class="unk">未知</span></td>';
+      const text = op && asn ? `${op}（${asn}）` : (op || asn);
+      const fill = op || asn;
+      let pill = '';
+      if (g.kind === 'cloud') pill = ' <span class="pill warn" title="' + escapeHtml(g.kind_label || '机房 / 云') + '">机房</span>';
+      else if (g.kind === 'isp') pill = ' <span class="pill ok" title="' + escapeHtml(g.kind_label || '宽带 / 运营商') + '">宽带</span>';
+      return `<td class="org" title="${escapeHtml(text + (g.kind_label ? '\n' + g.kind_label : ''))}"><div class="org-wrap"><span class="cell-text fill" data-fill-org="${escapeHtml(fill)}">${escapeHtml(text)}</span>${pill}</div></td>`;
+    }
+
     function renderGroups() {
-      visible = applyFilters();
+      const f = readFilters();
+      $('btnClear').disabled = !hasFilters(f);
+      visible = applyFilters(f);
       document.querySelectorAll('th.sortable').forEach(th => {
         const on = th.dataset.sort === sort.key;
         th.classList.toggle('sorted', on);
@@ -308,6 +405,8 @@
           <td><input class="pick" type="checkbox" data-cidr="${cidr}"${on ? ' checked' : ''}${g.blacklisted ? ' disabled' : ''} /></td>
           <td class="mono">${cidr}</td>
           <td class="cc">${escapeHtml(g.country || '-')}</td>
+          ${locCell(g)}
+          ${orgCell(g)}
           <td class="n">${escapeHtml(fmtNum(g.count))}</td>
           <td class="n${g.blocked ? ' blocked-n' : ''}">${escapeHtml(fmtNum(g.blocked))}</td>
           <td class="n">${escapeHtml(fmtNum(g.ips))}</td>
@@ -318,7 +417,7 @@
             ? '<span class="pill err">已拉黑</span>'
             : `<button class="danger sm" type="button" data-block="${cidr}">拉黑</button>`}</td>
         </tr>`;
-      }).join('') || '<tr><td colspan="10" class="muted">暂无匹配的网段</td></tr>';
+      }).join('') || '<tr><td colspan="12" class="muted">暂无匹配的网段</td></tr>';
       renderSelection();
     }
 
@@ -328,7 +427,7 @@
       try {
         const data = await api('GET', '/api/ipguard/traffic?minutes=10&limit=500');
         const r = data.recent || {};
-        groups = r.groups || [];
+        groups = (r.groups || []).map(prepGroup);
         const alive = new Set(groups.filter(g => !g.blacklisted).map(g => g.subnet));
         [...picked].forEach(c => { if (!alive.has(c)) picked.delete(c); });
         renderMinutes(data.minutes || []);
@@ -361,7 +460,11 @@
     });
     $('groupRows').addEventListener('click', e => {
       const btn = e.target.closest('button[data-block]');
-      if (btn) block([btn.dataset.block]);
+      if (btn) { block([btn.dataset.block]); return; }
+      const geo = e.target.closest('[data-fill-geo]');
+      if (geo) { $('fGeo').value = geo.dataset.fillGeo; renderGroups(); return; }
+      const org = e.target.closest('[data-fill-org]');
+      if (org) { $('fOrg').value = org.dataset.fillOrg; renderGroups(); }
     });
     $('pickAll').addEventListener('change', e => {
       selectable().forEach(g => { if (e.target.checked) picked.add(g.subnet); else picked.delete(g.subnet); });
@@ -374,7 +477,8 @@
       else { sort.key = th.dataset.sort; sort.dir = -1; }
       renderGroups();
     });
-    ['fCountry', 'fMin', 'fKeyword'].forEach(id => $(id).addEventListener('input', renderGroups));
+    ['fCountry', 'fGeo', 'fOrg', 'fMin', 'fKeyword'].forEach(id => $(id).addEventListener('input', renderGroups));
+    $('btnClear').onclick = clearFilters;
     ['fHideBlack', 'fAllowedOnly'].forEach(id => $(id).addEventListener('change', renderGroups));
     $('btnBatch').onclick = () => block(pickedVisible());
 

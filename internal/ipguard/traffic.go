@@ -31,6 +31,7 @@ type SubnetGroup struct {
 	UAs         int       `json:"uas"`     // 不同 UA 字符串数（空 UA 也算一种）
 	Country     string    `json:"country"` // 出现最多的非空国家码，没有则 ""
 	TopUA       string    `json:"top_ua"`  // 出现最多的 UA
+	TopIP       string    `json:"top_ip"`  // 请求数最多的 IP（并列取字典序最小），没有则 ""
 	LastSeen    time.Time `json:"last_seen"`
 	Blacklisted bool      `json:"blacklisted"` // 由 Guard 填充，Traffic 不设置
 }
@@ -127,7 +128,7 @@ func (t *Traffic) Minutes(now time.Time, n int) []MinuteCount {
 
 type subnetAgg struct {
 	g         SubnetGroup
-	ips       map[string]struct{}
+	ips       map[string]int
 	uas       map[string]int
 	countries map[string]int
 }
@@ -164,7 +165,7 @@ func (t *Traffic) Recent(limit int) RecentAccess {
 		if a == nil {
 			a = &subnetAgg{
 				g:         SubnetGroup{Subnet: sn},
-				ips:       map[string]struct{}{},
+				ips:       map[string]int{},
 				uas:       map[string]int{},
 				countries: map[string]int{},
 			}
@@ -174,7 +175,7 @@ func (t *Traffic) Recent(limit int) RecentAccess {
 		if e.outcome != OutcomeAllowed {
 			a.g.Blocked++
 		}
-		a.ips[e.ip] = struct{}{}
+		a.ips[e.ip]++
 		a.uas[e.ua]++
 		if e.country != "" {
 			a.countries[e.country]++
@@ -189,6 +190,7 @@ func (t *Traffic) Recent(limit int) RecentAccess {
 		a.g.IPs = len(a.ips)
 		a.g.UAs = len(a.uas)
 		a.g.TopUA = topKey(a.uas)
+		a.g.TopIP = topKey(a.ips)
 		a.g.Country = topKey(a.countries)
 		groups = append(groups, a.g)
 	}
